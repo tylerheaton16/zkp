@@ -16,15 +16,35 @@ This tool reads scalar values and elliptic curve points from CSV files, performs
 Clone the repository and build the project:
 
 ```bash
+# Development build
 cargo build
+
+# Release build (optimized)
+cargo build --release
 ```
 
+The release build will create an executable at `target/release/msm-gen`.
+
 ## Usage
+
+### Running with Cargo
 
 Run the MSM computation with the following command:
 
 ```bash
-cargo run -- msm --input vectors/input/msm_samples.csv --output ./output.csv
+# Development mode
+cargo run -- msm --input vectors/input/msm_samples_1_1.csv --output ./output.csv
+
+# Release mode (faster performance)
+cargo run --release -- msm --input vectors/input/msm_samples_1_1.csv --output ./output.csv
+```
+
+### Running the Executable Directly
+
+After building in release mode, you can run the executable directly:
+
+```bash
+./target/release/msm-gen msm --input vectors/input/msm_samples_1_1.csv --output ./output.csv
 ```
 
 ### Command Arguments

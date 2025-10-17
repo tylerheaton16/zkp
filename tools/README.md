@@ -24,44 +24,42 @@ cargo build
 Run the MSM computation with the following command:
 
 ```bash
-cargo run -- msm --points vectors/input/points/points.csv --scalars vectors/input/scalars/scalars.csv --output ./projective.csv
+cargo run -- msm --input vectors/input/msm_samples.csv --output ./output.csv
 ```
 
 ### Command Arguments
 
-- `--points`: Path to CSV file containing elliptic curve points (x, y coordinates in binary format)
-- `--scalars`: Path to CSV file containing scalar values (in binary format)
+- `--input`: Path to CSV file containing scalars and points for MSM computation (in decimal format)
 - `--output`: Path to output CSV file for results (default: `./output.csv`)
 
 ## Input Format
 
-### Scalars CSV (`scalars.csv`)
-Contains scalar values in binary format:
+The input CSV file contains scalar-point pairs where each row represents one MSM test vector. Columns are formatted as `k0, X0, Y0, k1, X1, Y1, k2, X2, Y2, ...` where:
+- `k{i}`: Scalar values in decimal format
+- `X{i}, Y{i}`: Elliptic curve point coordinates in decimal format
+
+Example:
 ```csv
-scalars,
-10110001010101001,
-1010001100101,
-101010,
+k0,X0,Y0,k1,X1,Y1,k2,X2,Y2,result_X,result_Y
+21693578651548381979141200148041646953973497300960005916876909323217081145668,15383269022517357967857906651763843009006741095875956932945789332955861116695,2347102322100112885369072592478781201302534015215051203278020332567601256880,17565043111222171268525475650729601069403961670770376568117166303885379433349,3921343721359205808984340417343588333950209357411049755029232829583049570515,7930254364260237752855118029070641502329469130603898857393929364534878978134,8417937420248289914342906072599049794810201320887646310896008721162218001739,16541362933326415582212791125448463195242550326623175906295444118886607710273,3863467881911574857506664093995568040992031857057612376826707525206653308765,9790169458991440100668175055520505853294815254157783344294785818726340613166,18004838942762190089054994900202915643523962292409234885651538106289531731565
 ```
 
-### Points CSV (`points.csv`)
-Contains elliptic curve points with x and y coordinates in binary format:
-```csv
-x,y
-0000000000000000000000000000000000001, 00000000000000010
-00000000000001, 000010
-000000000000000000000000000000000000000000000001, 00000010
-```
+Note: The `result_X` and `result_Y` columns are optional and can be used for verification purposes.
 
 ## Output Format
 
-The tool generates a CSV file with projective coordinates (x, y, z) in decimal format:
+The tool generates a CSV file with affine coordinates (x, y) in decimal format:
 
 ```csv
-index,x,y,z
-0,17437330248916775119271932365829659054766987746739775299837304237802848671052,19666824543967213348041618336850241099051320428473673329053876204503220047938,4511601983213975723323456684621617177735128668577505667615445782557319864408
-...
+index,x,y
+0,9790169458991440100668175055520505853294815254157783344294785818726340613166,18004838942762190089054994900202915643523962292409234885651538106289531731565
+1,...,...
 ```
+
+Each row contains:
+- `index`: The test vector index
+- `x`: The x-coordinate of the resulting point in decimal format
+- `y`: The y-coordinate of the resulting point in decimal format
 
 ## Dependencies
 

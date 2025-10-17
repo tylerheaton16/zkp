@@ -1,10 +1,13 @@
 use ark_bn254::{Fq, Fr, G1Affine, G1Projective};
 use ark_ec::scalar_mul::variable_base::VariableBaseMSM;
-use ark_ff::{BigInteger256, PrimeField};
+use ark_ff::{BigInt, PrimeField};
 use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::error::Error;
 use std::fs::File;
+use std::str::FromStr;
+
 #[derive(Parser, Debug)]
 #[command(
     version,
@@ -19,23 +22,52 @@ struct Cli {
 #[derive(Subcommand, Debug, Clone)]
 enum Commands {
     Msm {
-        #[arg(long, help = "Path to CSV file containing points")]
-        points: String,
-        #[arg(long, help = "Path to CSV file containing scalars")]
-        scalars: String,
-        #[arg(long, default_value = "./output.csv", help = "Path to output CSV file for results")]
+        #[arg(
+            long,
+            help = "Path to CSV file containing scalars and points for MSM computation"
+        )]
+        input: String,
+        #[arg(
+            long,
+            default_value = "./output.csv",
+            help = "Path to output CSV file for results"
+        )]
         output: String,
     },
 }
 
-#[derive(Deserialize)]
-struct PointRecord {
-    x: String,
-    y: String,
+#[derive(Deserialize, Debug)]
+struct MsmRecord {
+    #[serde(flatten)]
+    fields: HashMap<String, String>,
 }
-#[derive(Deserialize)]
-struct ScalarRecord {
-    scalars: String,
+
+impl MsmRecord {
+    fn get_scalars(&self) -> Vec<String> {
+        let mut scalars = Vec::new();
+        let mut i = 0;
+        while let Some(scalar) = self.fields.get(&format!("k{}", i)) {
+            scalars.push(scalar.clone());
+            i += 1;
+        }
+        scalars
+    }
+
+    fn get_point(&self, index: usize) -> Option<(String, String)> {
+        let x = self.fields.get(&format!("X{}", index))?;
+        let y = self.fields.get(&format!("Y{}", index))?;
+        Some((x.clone(), y.clone()))
+    }
+
+    fn get_all_points(&self) -> Vec<(String, String)> {
+        let mut points = Vec::new();
+        let mut i = 0;
+        while let Some(point) = self.get_point(i) {
+            points.push(point);
+            i += 1;
+        }
+        points
+    }
 }
 
 #[derive(Serialize)]
@@ -43,7 +75,6 @@ struct OutputRecord {
     index: usize,
     x: String,
     y: String,
-    z: String,
 }
 
 // Helper function to convert BigInt<4> to 256-bit binary string
@@ -52,87 +83,107 @@ fn main() {
     let cli = Cli::parse();
 
     match cli.cmd {
-        Commands::Msm { points, scalars, output } => {
-            let scalars = read_scalars(scalars.as_str()).expect("Failed to read scalars");
-            let points = read_points(points.as_str()).expect("Failed to read points");
+        Commands::Msm { input, output } => {
+            let records = read_inputs(input.as_str()).expect("Failed to read input file");
+            let mut all_results = Vec::new();
 
-            // Ensure we have the same number of scalars and points
-            assert_eq!(
-                scalars.len(),
-                points.len(),
-                "Number of scalars and points must match"
-            );
+            println!("Processing {} MSM test vectors...", records.len());
 
-            // Perform MSM for each scalar-point pair
-            let mut msm_products = Vec::new();
-            for (scalar, point) in scalars.iter().zip(points.iter()) {
-                let product: G1Projective =
-                    <G1Projective as VariableBaseMSM>::msm(&[*point], &[*scalar])
-                        .expect("Failed MSM multiply");
-                msm_products.push(product);
+            for (test_idx, record) in records.iter().enumerate() {
+                println!("\n=== Processing test vector {} ===", test_idx);
+
+                // Get scalar strings and point coordinate strings
+                let scalar_strings = record.get_scalars();
+                let point_strings = record.get_all_points();
+
+                // Ensure we have the same number of scalars and points
+                assert_eq!(
+                    scalar_strings.len(),
+                    point_strings.len(),
+                    "Number of scalars and points must match"
+                );
+
+                println!(
+                    "  Converting {} scalar-point pairs to field elements...",
+                    scalar_strings.len()
+                );
+
+                // Convert strings to field elements
+                let scalars: Vec<Fr> = scalar_strings
+                    .iter()
+                    .map(|s| Fr::new(BigInt::<4>::from_str(s).expect("Failed to parse scalar")))
+                    .collect();
+                println!("SCALARS: {scalars:?}");
+
+                // Convert Jacobian coordinates to affine points
+                let points: Vec<G1Affine> = point_strings
+                    .iter()
+                    .map(|(x, y)| convert_to_big_int(x, y).expect("Failed to convert point"))
+                    .collect();
+                println!("POINTS: {points:?}");
+
+                println!("  Performing MSM computation...");
+
+                // Perform MSM: k0*P0 + k1*P1 + k2*P2 + ... + kn*Pn
+                let result: G1Projective =
+                    <G1Projective as VariableBaseMSM>::msm(&points, &scalars)
+                        .expect("MSM computation failed");
+                println!("RESULT_proj: {result:?}");
+
+                println!("  MSM result computed successfully");
+
+                all_results.push(result);
             }
 
             // Write results to CSV
-            write_results_to_csv(output.as_str(), &msm_products)
+            println!("\nWriting results to: {}", output);
+            write_results_to_csv(output.as_str(), &all_results)
                 .expect("Failed to write results to CSV");
 
-            println!("=== MSM computation complete. Results written to: {} ===", output);
+            println!(
+                "=== MSM computation complete. Results written to: {} ===",
+                output
+            );
         }
     };
 }
 
-fn read_scalars(file: &str) -> Result<Vec<Fr>, Box<dyn Error>> {
-    let file = File::open(file)?;
-    let mut reader = csv::Reader::from_reader(file);
-    let mut scalars = Vec::new();
+// We need to convert: Jacobian to Projective, then Projective to Affine
+fn convert_to_big_int(x_str: &str, y_str: &str) -> Result<G1Affine, Box<dyn Error>> {
+    let x_aff = Fq::new(BigInt::<4>::from_str(x_str).expect("Failed to parse decimal string"));
+    let y_aff = Fq::new(BigInt::<4>::from_str(y_str).expect("Failed to parse decimal string"));
+    println!("x_aff is: {x_aff:?}");
+    println!("y_aff is: {y_aff:?}");
 
-    for result in reader.deserialize() {
-        let record: ScalarRecord = result?;
-        let binary_str = record.scalars.trim();
-        let padded = format!("{:0>256}", binary_str);
+    let affine = G1Affine::new(x_aff, y_aff);
+    //let projective: G1Projective = affine.into();
 
-        //TODO: make the number of limbs dependent on the scalar size for a curve
-        //For bn_254, extract 4 limbs from a 254 bit scalar
-        let limb0 = u64::from_str_radix(&padded[192..256], 2)?; // bits [0..63]
-        let limb1 = u64::from_str_radix(&padded[128..192], 2)?; // bits [64..127]
-        let limb2 = u64::from_str_radix(&padded[64..128], 2)?; // bits [128..191]
-        let limb3 = u64::from_str_radix(&padded[0..64], 2)?; // bits [192..255]
-
-        let big_int = BigInteger256::new([limb0, limb1, limb2, limb3]);
-        scalars.push(Fr::new(big_int));
-    }
-
-    Ok(scalars)
+    Ok(affine)
 }
-fn read_points(file_path: &str) -> Result<Vec<G1Affine>, Box<dyn Error>> {
-    let file = File::open(file_path)?;
-    let mut reader = csv::Reader::from_reader(file);
-    let mut points = Vec::new();
 
-    for result in reader.deserialize() {
-        let record: PointRecord = result?;
-        let x_str = record.x.trim();
-        let y_str = record.y.trim();
-        let x_padded = format!("{:0>256}", x_str);
-        let y_padded = format!("{:0>256}", y_str);
+fn read_inputs(file: &str) -> Result<Vec<MsmRecord>, Box<dyn Error>> {
+    let file = File::open(file)?;
+    let mut reader = csv::ReaderBuilder::new()
+        .has_headers(true)
+        .from_reader(file);
 
-        //x
-        let limb_x0 = u64::from_str_radix(&x_padded[192..256], 2)?; // bits [0..63]
-        let limb_x1 = u64::from_str_radix(&x_padded[128..192], 2)?; // bits [64..127]
-        let limb_x2 = u64::from_str_radix(&x_padded[64..128], 2)?; // bits [128..191]
-        let limb_x3 = u64::from_str_radix(&x_padded[0..64], 2)?; // bits [192..255]
-        //y
-        let limb_y0 = u64::from_str_radix(&y_padded[192..256], 2)?; // bits [0..63]
-        let limb_y1 = u64::from_str_radix(&y_padded[128..192], 2)?; // bits [64..127]
-        let limb_y2 = u64::from_str_radix(&y_padded[64..128], 2)?; // bits [128..191]
-        let limb_y3 = u64::from_str_radix(&y_padded[0..64], 2)?; // bits [192..255]
+    let headers = reader.headers()?.clone();
+    let mut records = Vec::new();
 
-        let x = Fq::new(BigInteger256::new([limb_x0, limb_x1, limb_x2, limb_x3]));
-        let y = Fq::new(BigInteger256::new([limb_y0, limb_y1, limb_y2, limb_y3]));
-        points.push(G1Affine::new(x, y));
+    for result in reader.records() {
+        let string_record = result?;
+        let mut fields = HashMap::new();
+
+        // Manually build HashMap from StringRecord to ensure everything is a string
+        for (header, value) in headers.iter().zip(string_record.iter()) {
+            fields.insert(header.to_string(), value.to_string());
+        }
+
+        let record = MsmRecord { fields };
+        records.push(record);
     }
 
-    Ok(points)
+    Ok(records)
 }
 
 fn write_results_to_csv(file_path: &str, products: &[G1Projective]) -> Result<(), Box<dyn Error>> {
@@ -140,34 +191,18 @@ fn write_results_to_csv(file_path: &str, products: &[G1Projective]) -> Result<()
     let mut writer = csv::Writer::from_writer(file);
 
     for (i, product) in products.iter().enumerate() {
-        // Convert projective coordinates to binary string format
-        let x_bigint = product.x.into_bigint();
-        let y_bigint = product.y.into_bigint();
-        let z_bigint = product.z.into_bigint();
+        //convert projective to affine
+        let affine: G1Affine = (*product).into();
+        println!("RESULT_aff {affine:?}");
 
         let record = OutputRecord {
             index: i,
-            //x: bigint_to_binary_string(x_bigint),
-            //y: bigint_to_binary_string(y_bigint),
-            //z: bigint_to_binary_string(z_bigint),
-            x: x_bigint.to_string(),
-            y: y_bigint.to_string(),
-            z: z_bigint.to_string(),
+            x: affine.x.into_bigint().to_string(),
+            y: affine.y.into_bigint().to_string(),
         };
         writer.serialize(record)?;
     }
 
     writer.flush()?;
     Ok(())
-}
-//fn needed to convert BigInt<4> to binary in text file
-#[allow(dead_code)]
-fn bigint_to_binary_string(bigint: ark_ff::BigInt<4>) -> String {
-    // Get the 4 limbs (u64 values in little-endian order)
-    let limbs = bigint.0;
-
-    // Format each limb as 64-bit binary, concatenating from highest to lowest
-    // limbs[3] is most significant, limbs[0] is least significant
-    format!("{:064b}{:064b}{:064b}{:064b}",
-            limbs[3], limbs[2], limbs[1], limbs[0])
 }

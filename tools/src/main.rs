@@ -113,14 +113,12 @@ fn main() {
                     .iter()
                     .map(|s| Fr::new(BigInt::<4>::from_str(s).expect("Failed to parse scalar")))
                     .collect();
-                println!("SCALARS: {scalars:?}");
 
                 // Convert Jacobian coordinates to affine points
                 let points: Vec<G1Affine> = point_strings
                     .iter()
                     .map(|(x, y)| convert_to_big_int(x, y).expect("Failed to convert point"))
                     .collect();
-                println!("POINTS: {points:?}");
 
                 println!("  Performing MSM computation...");
 
@@ -129,6 +127,10 @@ fn main() {
                     <G1Projective as VariableBaseMSM>::msm(&points, &scalars)
                         .expect("MSM computation failed");
                 println!("RESULT_proj: {result:?}");
+
+                //convert projective to affine coordinates and print
+                let aff: G1Affine = (result).into();
+                println!("RESULT_aff: {aff:?}");
 
                 println!("  MSM result computed successfully");
 
@@ -152,11 +154,8 @@ fn main() {
 fn convert_to_big_int(x_str: &str, y_str: &str) -> Result<G1Affine, Box<dyn Error>> {
     let x_aff = Fq::new(BigInt::<4>::from_str(x_str).expect("Failed to parse decimal string"));
     let y_aff = Fq::new(BigInt::<4>::from_str(y_str).expect("Failed to parse decimal string"));
-    println!("x_aff is: {x_aff:?}");
-    println!("y_aff is: {y_aff:?}");
 
     let affine = G1Affine::new(x_aff, y_aff);
-    //let projective: G1Projective = affine.into();
 
     Ok(affine)
 }
@@ -193,7 +192,6 @@ fn write_results_to_csv(file_path: &str, products: &[G1Projective]) -> Result<()
     for (i, product) in products.iter().enumerate() {
         //convert projective to affine
         let affine: G1Affine = (*product).into();
-        println!("RESULT_aff {affine:?}");
 
         let record = OutputRecord {
             index: i,
